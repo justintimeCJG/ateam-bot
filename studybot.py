@@ -1276,6 +1276,14 @@ def send(text):
             continue
         if not r.ok:
             print("  Telegram error:", r.text)
+            if r.status_code == 401:  # say which token was refused (a short fingerprint, never the token)
+                try:
+                    me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=20).json()
+                    print("  token fp", hashlib.sha256(token.encode()).hexdigest()[:8], "len", len(token),
+                          "| .token fp", hashlib.sha256(_tok.read_text().strip().encode()).hexdigest()[:8] if SERVER and _tok.exists() else "-",
+                          "| env set", bool(os.environ.get("TELEGRAM_BOT_TOKEN")), "| getMe", me.get("ok"), me.get("description", ""))
+                except Exception as e:
+                    print("  token check failed:", e)
             mig = r.json().get("parameters", {}).get("migrate_to_chat_id")
             if mig:  # group was upgraded to a supergroup: follow it
                 CONFIG["chat_id"] = chat = mig
