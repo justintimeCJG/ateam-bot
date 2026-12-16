@@ -187,7 +187,8 @@ SOURCES = [
     dict(key="biotrial", header=["{status}:", "Biotrial, Newark NJ", "(844)246-8459"], status_in_header=True,
          no_date=True, style="plain", list_urls=["https://www.biotrial.us/clinical-trials/"],
          mode="cards", card="div.jet-listing-grid__item", link="a[href*='/clinical-trial/']",
-         include=r"^\s*Enrolling\b", skip_re=r"^(enrolling|newark, nj)$", detail=True),
+         include=r"\bEnrolling\b", exclude=r"\bCompleted\b", skip_re=r"^(enrolling|newark, nj)$|[{}]|^:is\(", detail=True,
+         prep_js="() => { window.scrollTo(0, document.body.scrollHeight); document.querySelectorAll('.elementor-invisible').forEach(e => e.classList.remove('elementor-invisible')); }"),
     dict(key="qps", header=["{status}:", "QPS Missouri, Springfield MO", "(417)831-2048"], status_in_header=True,
          no_date=True, style="plain", list_urls=["https://417studies.com/upcoming-studies/"],
          mode="cards", card="div.studies-loop", link="a[href*='/study/']",
@@ -1080,6 +1081,9 @@ async def read_source(ctx, src, dump=False):
     try:
         for n, list_url in enumerate(src["list_urls"]):
             await load(page, fresh(list_url) if src.get("fresh", True) else list_url, src.get("wait", 2500))
+            if src.get("prep_js"):  # e.g. reveal cards a site only shows once they are scrolled into view
+                await page.evaluate(src["prep_js"])
+                await page.wait_for_timeout(1000)
             if dump:
                 d = HERE / "dumps"
                 d.mkdir(exist_ok=True)
@@ -1121,6 +1125,8 @@ async def read_source(ctx, src, dump=False):
                     c["study"] = m.group(1).strip() if m else ""
                 found.setdefault(k, dict(text=c["text"], url=c["href"] or list_url,
                                          title=c["title"], study=c["study"], index=c.get("index", 0)))
+            if cards and not found and n == 0:  # nothing matched: log a sample so the reason shows up
+                print(f"[{src['key']}] {len(cards)} cards on the page but none matched; first: {cards[0]['text'][:150]!r}")
             # past the last page (count every card, even ones filtered out above)
             if n > 0 and len(raw) == seen_raw:
                 break
