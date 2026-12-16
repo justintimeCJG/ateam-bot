@@ -187,7 +187,7 @@ SOURCES = [
     dict(key="biotrial", header=["{status}:", "Biotrial, Newark NJ", "(844)246-8459"], status_in_header=True,
          no_date=True, style="plain", list_urls=["https://www.biotrial.us/clinical-trials/"],
          mode="cards", card="div.jet-listing-grid__item", link="a[href*='/clinical-trial/']",
-         include=r"\bEnrolling\b", exclude=r"\bCompleted\b", skip_re=r"^(enrolling|newark, nj)$|[{}]|^:is\(", detail=True,
+         include=r"\bEnrolling\b", exclude=r"\bCompleted\b", skip_re=r"^(enrolling|newark, nj)$|[{}]|^:is\(", detail=True, leaf_text=True,
          prep_js="() => { window.scrollTo(0, document.body.scrollHeight); document.querySelectorAll('.elementor-invisible').forEach(e => e.classList.remove('elementor-invisible')); }"),
     dict(key="qps", header=["{status}:", "QPS Missouri, Springfield MO", "(417)831-2048"], status_in_header=True,
          no_date=True, style="plain", list_urls=["https://417studies.com/upcoming-studies/"],
@@ -1021,6 +1021,9 @@ CARDS_JS = r"""(cfg) => {
     if (c.tagName === 'TR') {
       const ths = [...(c.closest('table')?.querySelectorAll('thead th') || [])].map(t => t.innerText.trim().split('\n')[0].trim());
       text = [...c.children].map((td, i) => (ths[i] ? ths[i] + ': ' : '') + td.innerText.trim()).join('\n');
+    } else if (cfg.leaf_text) {  // read the page code's text pieces, whether or not the browser draws them
+      text = [...c.querySelectorAll('*')].filter(e => !e.children.length && !['STYLE', 'SCRIPT'].includes(e.tagName)
+                                         && e.textContent.trim()).map(e => e.textContent.trim()).join('\n');
     } else text = c.innerText.trim();
     const a = cfg.link ? (c.matches(cfg.link) ? c : c.querySelector(cfg.link))
                        : (c.tagName === 'A' ? c : c.querySelector('a[href]'));
@@ -1090,7 +1093,7 @@ async def read_source(ctx, src, dump=False):
                 (d / f"{src['key']}_{n}.txt").write_text(await page.inner_text("body"), encoding="utf-8")
             for attempt in range(4):  # a slow page can show nothing at first: look again
                 if src["mode"] == "cards":
-                    cards = await page.evaluate(CARDS_JS, {k: src.get(k) for k in ("card", "link", "title", "study")})
+                    cards = await page.evaluate(CARDS_JS, {k: src.get(k) for k in ("card", "link", "title", "study", "leaf_text")})
                 elif src["mode"] == "links":
                     cards = await page.evaluate(LINKS_JS, src["link_re"])
                 else:
