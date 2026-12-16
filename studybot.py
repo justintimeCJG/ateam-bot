@@ -79,6 +79,31 @@ if SERVER:
         os.chmod(_tok, 0o600)
     elif _tok.exists():
         CONFIG["bot_token"] = _tok.read_text().strip()
+
+    # One-time token swap: the server's Run command can drop a new bot token in
+    # /var/tmp/studybot-newtoken/token. It's checked with Telegram, saved to .token
+    # (readable only by the bot), and the drop file is deleted.
+    def _swap_token():
+        drop = Path("/var/tmp/studybot-newtoken/token")
+        try:
+            if not drop.exists():
+                return
+            new = drop.read_text().strip()
+            me = requests.get(f"https://api.telegram.org/bot{new}/getMe", timeout=20).json()
+            if me.get("ok") and me["result"].get("username", "").lower() == "ateamstudyalertsbot":
+                _tok.write_text(new)
+                os.chmod(_tok, 0o600)
+                CONFIG["bot_token"] = new
+                cfg = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
+                cfg["bot_token"] = ""
+                (HERE / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                print("TOKEN SWAP: new token saved")
+            else:
+                print("TOKEN SWAP: Telegram did not accept the new token:", me.get("description"))
+            drop.unlink()
+        except Exception as e:
+            print("TOKEN SWAP failed:", e)
+    _swap_token()
 DB = sqlite3.connect(HERE / "studybot.db")
 DB.execute("""CREATE TABLE IF NOT EXISTS items(
     source TEXT, key TEXT, present INTEGER, missing INTEGER, sig TEXT,
@@ -1430,6 +1455,10 @@ async def forever(only):
         ctx = await browser.new_context(user_agent=UA)
         while True:
             beat()
+            if SERVER:  # pick up a swapped token without a restart
+                _swap_token()
+                if _tok.exists():
+                    CONFIG["bot_token"] = _tok.read_text().strip()
             cycle = time.time()
             start, end = CONFIG.get("active_hours", [0, 24])
             active = start <= datetime.now().hour < end
