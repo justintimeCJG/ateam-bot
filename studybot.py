@@ -198,6 +198,10 @@ SOURCES = [
          no_date=True, style="plain", list_urls=["https://www.weneedyoutrials.com/us/current-trials"],
          mode="cards", card="div.trial-listing tbody tr", title="td.views-field-title strong",
          key_re=r"\b(QSC\d+[^\n]*)", study_re=r"\b(QSC\d+[^\n]*)", may_be_empty=True),
+    dict(key="pfizer", header=["{status}:", "Pfizer CRU, New Haven CT", "(800)254-6398"], status_in_header=True,
+         no_date=True, style="plain", list_urls=["https://www.pfizerclinicaltrials.com/our-research/pcru-new-haven"],
+         mode="cards", card="div.result-item.nct", title=".item-title", study_re=r"\n(C\d{7})\n",
+         exclude=r"Recruitment paused|Not recruiting|Completed", skip_re=r"^recruiting", detail=True),
 ]
 # Worldwide Clinical Trials' study page now forwards to Fortrea, which is covered above.
 
@@ -907,9 +911,50 @@ def frontage_body(detail):
     return text[:3500]
 
 
+def headline(src, status, item):
+    """A short line in capitals at the top of each post, e.g.
+    NEW SCREENINGS • FEMALES ONLY • HIGH BMI RANGE • 8 NIGHTS IN HOUSE + 12 OPVS • PAYS $22,524"""
+    card, detail = item.get("text") or "", item.get("detail") or ""
+    f = extract(card)
+    for k, v in extract(detail).items():
+        f.setdefault(k, v)
+    parts = ["NEW SCREENINGS" if status == "New" else "BACK OPEN"]
+    sex = (f.get("sex") or "").lower()
+    fem, mal = re.search(r"\b(?:females?|women|woman)\b", sex), re.search(r"\b(?:males?|men|man)\b", sex)
+    if fem and not mal:
+        parts.append("FEMALES ONLY")
+    elif mal and not fem:
+        parts.append("MALES ONLY")
+    high = []
+    if m := re.search(r"(\d+)\s*-\s*(\d+)", f.get("ages", "")):
+        if int(m.group(2)) >= 65:
+            high.append("AGE")
+    bmi = f.get("bmi", "")
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", bmi)]
+    if nums and ((bmi.endswith("+") and nums[0] >= 25) or (len(nums) > 1 and nums[1] >= 35)):
+        high.append("BMI")
+    if high:
+        parts.append(f"HIGH {'/'.join(high)} RANGE")
+    nights, opv = f.get("nights", 0), f.get("opv", 0)
+    if nights:
+        parts.append(f"{nights} NIGHTS IN HOUSE" + (f" + {opv} OPVS" if opv else ""))
+    elif opv:
+        parts.append(f"NO IN HOUSE STAY, {opv} OPVS")
+    pays = money_values(card) or money_values(detail)
+    if pays:
+        up_to = re.search(r"up\s*(?:to|-to)[:\s]*\$", card + detail, re.I)
+        parts.append(("PAYS UP TO " if up_to else "PAYS ") + fmt_money(max(pays)))
+    return "\U0001F6A8 " + " \u2022 ".join(parts)
+
+
 def build_post(src, status, item):
     """Build the post, then drop any line about referrals (never posted)."""
     text = _build_post(src, status, item)
+    if CONFIG.get("headlines", True) and src.get("style") != "screenings":
+        try:
+            text = headline(src, status, item) + "\n" + text
+        except Exception as e:  # a headline problem must never stop a post
+            print(f"[{src['key']}] headline skipped: {e}")
     text = "\n".join(l for l in text.split("\n") if not re.search(r"\brefer", l, re.I)).strip()
     # every post ends with a link to the study's own page
     url = (item.get("url") or "").strip()
@@ -1316,7 +1361,8 @@ NAMES = dict(icon_sa="ICON San Antonio", icon_lenexa="ICON Lenexa", icon_slc="IC
              icon_sa_screenings="ICON San Antonio screenings", parexel_bal="Parexel Baltimore",
              parexel_la="Parexel Los Angeles", fortrea="Fortrea", abbvie="AbbVie", celerion="Celerion",
              trialmed="Trialmed", alta_kc="Altasciences Kansas City", alta_la="Altasciences Cypress",
-             medpace="Medpace", drvince="Dr. Vince", frontage="Frontage")
+             medpace="Medpace", drvince="Dr. Vince", frontage="Frontage", biotrial="Biotrial",
+             qps="QPS Missouri", quotient="Quotient Sciences", pfizer="Pfizer New Haven")
 
 
 def meta_get(k):
