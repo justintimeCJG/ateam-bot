@@ -135,7 +135,7 @@ SOURCES = [
     dict(key="icon_sa_screenings", header=["Screenings Available", "Icon San Antonio"],
          list_urls=["https://www.appointmentquest.com/scheduler/2110084437.1"], mode="cards",
          card="tr:has(> td > table td.LABEL h4)", title="h4", key_from="title",
-         exclude=r"study done|appts? cx|cancel", style="screenings", no_date=True),
+         exclude=r"study done|appts? cx|cancel|not screening", style="screenings", no_date=True),
     dict(key="parexel_bal", header=["(877)617-8839", "Parexel Baltimore"], style="parexel",
          list_urls=["https://pxlcrs.my.site.com/portal/s/trials-listing-bal?loc=BAL&language=en_US"],
          mode="text", start="find a suitable trial:", end="Get Started", split=r"\n\s*Learn More\s*\n",
@@ -184,6 +184,19 @@ SOURCES = [
          post_url="https://www.frontagelab.com/clinical-studies/",
          fresh=False,  # this site answers "page not found" if anything is added to the address
          need_money=False),
+    dict(key="biotrial", header=["{status}:", "Biotrial, Newark NJ", "(844)246-8459"], status_in_header=True,
+         no_date=True, style="plain", list_urls=["https://www.biotrial.us/clinical-trials/"],
+         mode="cards", card="div.jet-listing-grid__item", link="a[href*='/clinical-trial/']",
+         include=r"^\s*Enrolling\b", skip_re=r"^(enrolling|newark, nj)$", detail=True),
+    dict(key="qps", header=["{status}:", "QPS Missouri, Springfield MO", "(417)831-2048"], status_in_header=True,
+         no_date=True, style="plain", list_urls=["https://417studies.com/upcoming-studies/"],
+         mode="cards", card="div.studies-loop", link="a[href*='/study/']",
+         key_re=r"Study\s*#\s*(\d{5,7})", study_re=r"(Study\s*#\s*\d{5,7})", skip_re=r"^see details$",
+         detail=True, may_be_empty=True),
+    dict(key="quotient", header=["{status}:", "Quotient Sciences, Miami FL", "(305)646-6785"], status_in_header=True,
+         no_date=True, style="plain", list_urls=["https://www.weneedyoutrials.com/us/current-trials"],
+         mode="cards", card="div.trial-listing tbody tr", title="td.views-field-title strong",
+         key_re=r"\b(QSC\d+[^\n]*)", study_re=r"\b(QSC\d+[^\n]*)", may_be_empty=True),
 ]
 # Worldwide Clinical Trials' study page now forwards to Fortrea, which is covered above.
 
@@ -1162,16 +1175,22 @@ async def fill_details(ctx, src, item):
 # --------------------------------------------------------------------------
 # Deciding what's new and posting
 # --------------------------------------------------------------------------
-def decide(src, current, missing_limit=3):
+def decide(src, current, missing_limit=None):
+    # a study counts as closed only after it's been missing for about 25 minutes (20 checks), and
+    # isn't posted again as "Reposted" if it was posted in the last few hours: sites sometimes
+    # drop a study from their list for a few minutes, which used to cause duplicate posts
+    missing_limit = missing_limit or int(CONFIG.get("missing_limit", 20))
+    cooldown = float(CONFIG.get("repost_hours", 6)) * 3600
     rows = {r[0]: r for r in DB.execute(
-        "SELECT key, present, missing FROM items WHERE source=?", (src["key"],))}
+        "SELECT key, present, missing, last_posted FROM items WHERE source=?", (src["key"],))}
     todo, closed = [], []
+    now = time.time()
     for k in current:
         if k not in rows:
             todo.append(("New", k))
-        elif not rows[k][1]:
+        elif not rows[k][1] and now - (rows[k][3] or 0) > cooldown:
             todo.append(("Reposted", k))
-    for k, (_, present, missing) in rows.items():
+    for k, (_, present, missing, _) in rows.items():
         if present and k not in current and missing + 1 >= missing_limit:
             closed.append(k)
     return todo, closed
@@ -1233,7 +1252,7 @@ async def check_source(ctx, src, check, dump, post_existing):
         return
     print(f"[{src['key']}] {len(current)} studies listed")
     if not (check or dump):
-        health(src, "ok" if current else "empty")
+        health(src, "ok" if current or src.get("may_be_empty") else "empty")
     if check or dump:
         for k, item in list(current.items())[:3] if check else []:
             await fill_details(ctx, src, item)
