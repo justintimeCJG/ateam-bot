@@ -72,13 +72,14 @@ if SERVER:
     os.environ["FONTCONFIG_FILE"] = str(_fc)
     # keep the bot's Telegram token where the always-on checker can read it
     # (only the bot's own user account can open this file)
+    # .token always wins: the server's 10-minute timer also hands the bot an old token
+    # (set up before the token was changed), which must never replace the saved one.
     _tok = HERE / ".token"
-    if os.environ.get("TELEGRAM_BOT_TOKEN"):
-        if not _tok.exists() or _tok.read_text().strip() != os.environ["TELEGRAM_BOT_TOKEN"]:
-            _tok.write_text(os.environ["TELEGRAM_BOT_TOKEN"])
-        os.chmod(_tok, 0o600)
-    elif _tok.exists():
+    if _tok.exists():
         CONFIG["bot_token"] = _tok.read_text().strip()
+    elif os.environ.get("TELEGRAM_BOT_TOKEN"):
+        _tok.write_text(os.environ["TELEGRAM_BOT_TOKEN"])
+        os.chmod(_tok, 0o600)
 
     # One-time token swap: the server's Run command can drop a new bot token in
     # /var/tmp/studybot-newtoken/token. It's checked with Telegram, saved to .token
@@ -1328,6 +1329,7 @@ async def check_source(ctx, src, check, dump, post_existing):
     if first_run and not post_existing:
         print(f"[{src['key']}] first run: recorded {len(current)} existing studies without posting")
         todo = []
+    unsent = []
     for status, k in todo:
         item = current[k]
         try:
@@ -1335,9 +1337,14 @@ async def check_source(ctx, src, check, dump, post_existing):
             if await asyncio.to_thread(send, build_post(src, status, item)):
                 print(f"[{src['key']}] posted {status}: {item.get('title') or k}")
                 item["posted"] = True
+            else:
+                unsent.append(k)
             await asyncio.sleep(CONFIG.get("seconds_between_posts", 3))
         except Exception as e:
             print(f"[{src['key']}] couldn't post {k}: {e}")
+            unsent.append(k)
+    # a study Telegram didn't take isn't recorded, so the next check tries it again
+    current = {k: v for k, v in current.items() if k not in unsent}
     if src.get("closed_notice") and CONFIG.get("closed_notices", True) and not first_run:
         for k in closed:
             row = DB.execute("SELECT title FROM items WHERE source=? AND key=?", (src["key"], k)).fetchone()
@@ -1531,6 +1538,12 @@ async def forever(only):
         beat()
         await asyncio.sleep(2)
     print(datetime.now().strftime("%m/%d %I:%M:%S %p"), "always-on checker started")
+    if not meta_get("retry_dec16"):  # one time: studies found while Telegram refused the token (Dec 16)
+        n = DB.execute("""DELETE FROM items WHERE first_seen >= 1797451740 AND last_posted IS NULL AND present=1
+                          AND source NOT IN ('biotrial','qps','quotient','pfizer')""").rowcount
+        DB.commit()
+        meta_set("retry_dec16", "1")
+        print(f"will retry {n} studies that weren't posted while the token was refused")
     started = last_pull = time.time()
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
